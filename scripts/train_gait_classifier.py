@@ -9,11 +9,14 @@ RBF SVM, chosen over logistic regression, random forest and gradient boosting
 for the best person-level and cross-study AUC.
 
 Combined screening (late fusion): voice and gait datasets contain different
-people, so no model can be trained on both inputs at once. The portal
-averages the voice-model and gait-model probabilities. Its accuracy and
-thresholds are estimated by pairing out-of-fold voice and gait probabilities
-from people in the same group (PD with PD, healthy with healthy), which
-assumes the two signals are independent given diagnosis.
+people, so no model can be trained on both inputs at once. The portal uses
+weighted log-odds fusion (scripts/log_odds_fusion.py): each model's weight is
+learned from its own out-of-fold predictions on its own labelled people, its
+prior is removed, and the two evidences are added. Nothing is fitted on paired
+voice + gait data. Accuracy and thresholds are estimated by pairing
+out-of-fold voice and gait probabilities from people in the same group (PD
+with PD, healthy with healthy), which assumes the two signals are
+independent given diagnosis. The old plain average is reported as a baseline.
 
     python -m scripts.train_gait_classifier   -> models/pd_gait_classifier.pkl
 """
@@ -32,7 +35,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 from sklearn.svm import SVC
 
-from scripts import train_audio_classifier, train_classifier
+from scripts import log_odds_fusion, train_audio_classifier, train_classifier
 from scripts.feature_contract import SPECTRAL_FEATURE_COLUMNS
 from scripts.gait_features import GAIT_FEATURE_COLUMNS, GaitFeatureError, gait_features
 from scripts.training_utils import log_positive, write_metrics
@@ -40,7 +43,7 @@ from scripts.training_utils import log_positive, write_metrics
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAIT_DIR = os.path.join(BASE_DIR, "data", "gait-in-parkinsons-disease-1.0.0")
 MODEL_VERSION = "svm-gait-pd-screen-v1"
-FUSION_VERSION = "late-fusion-mean-v1"
+FUSION_VERSION = log_odds_fusion.VERSION
 
 
 def load_gait_data():
@@ -105,7 +108,11 @@ def _lab_out_of_fold(repeats):
 
 
 def simulate_fusion(voice_runs, voice_y, gait_runs, gait_y, pairs_per_class=3000, seed=0):
-    """Pair voice and gait probabilities within each class and average them."""
+    """Pair voice and gait probabilities within each class and fuse them.
+
+    Weights come only from each model's own out-of-fold predictions; the pairs
+    are used to evaluate and choose thresholds, never to fit weights.
+    """
     rng = np.random.default_rng(seed)
     voice_p, gait_p, labels = [], [], []
     for label in (0, 1):
@@ -115,15 +122,28 @@ def simulate_fusion(voice_runs, voice_y, gait_runs, gait_y, pairs_per_class=3000
         gait_p.append(rng.choice(g, pairs_per_class))
         labels.append(np.full(pairs_per_class, label))
     voice_p, gait_p, labels = map(np.concatenate, (voice_p, gait_p, labels))
-    fused = (voice_p + gait_p) / 2
+    voice_calibration = log_odds_fusion.fit_calibration(voice_runs, voice_y)
+    gait_calibration = log_odds_fusion.fit_calibration(gait_runs, gait_y)
+    fused = log_odds_fusion.fuse(voice_p, gait_p, voice_calibration, gait_calibration)
+    mean_rule = (voice_p + gait_p) / 2
     low, high = train_audio_classifier.choose_thresholds(fused, labels)
+    mean_low, mean_high = train_audio_classifier.choose_thresholds(mean_rule, labels)
     return {
+        "method": log_odds_fusion.METHOD,
         "roc_auc": float(roc_auc_score(labels, fused)),
         "voice_alone_roc_auc": float(roc_auc_score(labels, voice_p)),
         "gait_alone_roc_auc": float(roc_auc_score(labels, gait_p)),
         "low_threshold": low,
         "high_threshold": high,
         "tier_rates": train_audio_classifier.tier_rates(fused, labels, low, high),
+        "voice_calibration": voice_calibration,
+        "gait_calibration": gait_calibration,
+        "mean_rule_baseline": {
+            "roc_auc": float(roc_auc_score(labels, mean_rule)),
+            "low_threshold": mean_low,
+            "high_threshold": mean_high,
+            "tier_rates": train_audio_classifier.tier_rates(mean_rule, labels, mean_low, mean_high),
+        },
     }
 
 
@@ -167,7 +187,9 @@ def train_gait_classifier(repeats=10):
         f"Gait model trained on {len(y)} walking recordings from {len(np.unique(groups))} people "
         f"({len(np.unique(groups[y == 1]))} with Parkinson's, {len(np.unique(groups[y == 0]))} controls) "
         "in three research studies with foot-pressure insoles. Combined voice + gait accuracy is a simulation "
-        "that pairs different people from the same group and assumes the two signals are independent; it has "
+        "that pairs different people from the same group and assumes the two signals are independent; the two "
+        "models are combined by weighted log-odds fusion with weights learned from each model's own out-of-fold "
+        "predictions, never from paired voice + gait data. It has "
         "not been measured on people who gave both. Research output, not a diagnosis."
     )
     bundle = {
@@ -199,7 +221,11 @@ def train_gait_classifier(repeats=10):
         "n_people": int(len(np.unique(groups))),
         "thresholds": {"not_detected_below": low, "detected_at_or_above": high},
         "metrics": gait_metrics,
-        "fusion": {"method": "mean of voice and gait probabilities", "version": FUSION_VERSION, "by_voice_model": fusion},
+        "fusion": {
+            "method": "weighted log-odds fusion; weights learned from each model's own out-of-fold predictions",
+            "version": FUSION_VERSION,
+            "by_voice_model": fusion,
+        },
         "artifact_sha256": artifact_sha256,
         "limitations": limitations,
     })

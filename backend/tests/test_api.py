@@ -12,6 +12,7 @@ from sklearn.preprocessing import StandardScaler
 
 from backend import app as api
 from scripts.feature_contract import SPECTRAL_FEATURE_COLUMNS, VOICE_FEATURE_COLUMNS
+from scripts.phone_gait_features import PHONE_GAIT_COLUMNS
 
 
 @pytest.fixture
@@ -51,6 +52,12 @@ def wav_voice_file():
         wav.setframerate(sample_rate)
         wav.writeframes(samples.tobytes())
     return ("voice.wav", output.getvalue(), "audio/wav")
+
+
+def phone_gait_csv():
+    rows = [",".join(PHONE_GAIT_COLUMNS)]
+    rows.extend(f"{index * 20},0.1,0.2,9.81" for index in range(251))
+    return ("phone-gait.csv", "\n".join(rows).encode(), "text/csv")
 
 
 def write_voice_artifact(directory):
@@ -169,6 +176,53 @@ def test_model_status_and_precomputed_inference_are_separate_from_audio_uploads(
     assert upload.json()["result"] is None
 
 
+def test_phone_gait_upload_requires_auth_consent_and_returns_no_score(client):
+    token = create_account(client)
+    assert client.post(
+        "/api/gait/phone",
+        data={"consent": "true"},
+        files={"file": phone_gait_csv()},
+    ).status_code == 401
+    assert client.post(
+        "/api/gait/phone",
+        headers=auth(token),
+        data={"consent": "false"},
+        files={"file": phone_gait_csv()},
+    ).status_code == 422
+    response = client.post(
+        "/api/gait/phone",
+        headers=auth(token),
+        data={"consent": "true"},
+        files={"file": phone_gait_csv()},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["experimental"] is True
+    assert body["scored"] is False
+    assert body["probability"] is None
+    assert body["features"]["sample_count"] == 251
+    assert "no screening probability" in body["notice"].lower()
+    assert not api.UPLOAD_DIR.exists()
+
+
+def test_phone_gait_upload_rejects_non_csv_and_invalid_data(client):
+    token = create_account(client)
+    headers = auth(token)
+    assert client.post(
+        "/api/gait/phone",
+        headers=headers,
+        data={"consent": "true"},
+        files={"file": ("motion.txt", b"invalid", "text/plain")},
+    ).status_code == 422
+    response = client.post(
+        "/api/gait/phone",
+        headers=headers,
+        data={"consent": "true"},
+        files={"file": ("motion.csv", b"bad,data\n1,2\n", "text/csv")},
+    )
+    assert response.status_code == 422
+
+
 def test_assessment_is_persisted_without_fabricated_result(client):
     token = create_account(client)
     response = client.post(
@@ -257,14 +311,15 @@ def test_recorded_audio_uses_the_audio_screening_model(client, tmp_path):
     assert result["pd_low_threshold"] == 0.44
 
 
-def write_gait_screening_artifact(directory):
+def write_gait_screening_artifact(directory, fusion=None):
     from sklearn.linear_model import LogisticRegression as GaitModel
     from scripts.gait_features import GAIT_FEATURE_COLUMNS
 
     directory.mkdir(parents=True, exist_ok=True)
     features = np.random.default_rng(1).normal(1.0, 0.2, size=(8, len(GAIT_FEATURE_COLUMNS)))
     model = make_pipeline(StandardScaler(), GaitModel()).fit(features, [0, 1] * 4)
-    fusion = {"low_threshold": 0.4, "high_threshold": 0.6, "tier_rates": {"healthy_detected": 0.14}, "roc_auc": 0.84}
+    if fusion is None:
+        fusion = {"low_threshold": 0.4, "high_threshold": 0.6, "tier_rates": {"healthy_detected": 0.14}, "roc_auc": 0.84}
     joblib.dump({
         "model": model,
         "feature_columns": list(GAIT_FEATURE_COLUMNS),
@@ -310,6 +365,91 @@ def test_voice_and_gait_produce_one_combined_screening(client, tmp_path):
     assert result["pd_low_threshold"] == 0.4 and result["pd_high_threshold"] == 0.6
     assert gait["model"] == "svm-gait-pd-screen-v1"
     assert result["gait_features"]["Stride time (s)"] > 0
+
+
+def test_voice_and_gait_use_learned_log_odds_weights_when_present(client, tmp_path):
+    import shutil
+    from pathlib import Path as _Path
+
+    from scripts import log_odds_fusion
+
+    voice_calibration = {"slope": 1.3, "intercept": 0.1, "prior": 0.5}
+    gait_calibration = {"slope": 0.9, "intercept": 0.8, "prior": 0.7}
+    repo = _Path(api.__file__).resolve().parent.parent
+    models = tmp_path / "models"
+    write_voice_artifact(models)
+    features = write_screening_artifact(models)
+    write_gait_screening_artifact(models, fusion={
+        "method": log_odds_fusion.METHOD, "voice_calibration": voice_calibration, "gait_calibration": gait_calibration,
+        "low_threshold": 0.36, "high_threshold": 0.63, "tier_rates": {"healthy_detected": 0.146}, "roc_auc": 0.847,
+    })
+    for name in ("fusion_model.pt", "fusion_vocal_scaler.joblib"):
+        shutil.copy(repo / "models" / name, models / name)
+    token = create_account(client)
+    gait_file = repo / "data" / "gait-in-parkinsons-disease-1.0.0" / "GaPt03_01.txt"
+    response = client.post(
+        "/api/assessments/manual",
+        headers=auth(token),
+        data={
+            "consent": "true", "modality": "voice_gait",
+            "feature_columns": json.dumps(list(VOICE_FEATURE_COLUMNS)),
+            "features": json.dumps(features[3].tolist()),
+            "patient_name": "Test Participant",
+        },
+        files={"gait": ("GaPt03_01.txt", gait_file.read_bytes(), "text/plain")},
+    )
+    assert response.status_code == 201, response.text
+    result = response.json()["result"]
+    assert result["screening_model"] == "late-fusion-logodds-v2"
+    voice, gait = result["voice_screening"], result["gait_screening"]
+    expected = float(log_odds_fusion.fuse(voice["probability"], gait["probability"], voice_calibration, gait_calibration))
+    assert result["pd_probability"] == pytest.approx(expected)
+    assert set(result["fusion_evidence"]) == {"voice", "gait", "components_disagree"}
+
+
+def test_voice_gait_audio_completes_with_late_fusion_and_ridge_model(client, tmp_path):
+    from pathlib import Path as _Path
+
+    repo = _Path(api.__file__).resolve().parent.parent
+    models = tmp_path / "models"
+    write_voice_artifact(models)
+    write_audio_screening_artifact(models)
+    write_gait_screening_artifact(models)
+    token = create_account(client)
+    gait_file = repo / "data" / "gait-in-parkinsons-disease-1.0.0" / "GaPt03_01.txt"
+    response = client.post(
+        "/api/assessments",
+        headers=auth(token),
+        data={"consent": "true", "modality": "voice_gait", "duration_seconds": "5"},
+        files={
+            "voice": wav_voice_file(),
+            "gait": ("GaPt03_01.txt", gait_file.read_bytes(), "text/plain"),
+        },
+    )
+    assert response.status_code == 201, response.text
+    record = response.json()
+    assert record["status"] == "completed"
+    result = record["result"]
+    assert result["screening_basis"] == "voice_gait"
+    assert result["model"] == "ridge-log-updrs-v2"
+    assert result["severity_reliable"] is False
+    assert "no more accurate than predicting the average score" in result["severity_note"]
+
+
+def test_register_with_optional_trimmed_name(client):
+    named = client.post(
+        "/api/auth/register",
+        json={"email": "named@example.org", "password": "safe-password", "name": "  Asha Rao  "},
+    )
+    assert named.status_code == 201
+    assert named.json()["user"]["name"] == "Asha Rao"
+
+    blank = client.post(
+        "/api/auth/register",
+        json={"email": "fallback@example.org", "password": "safe-password", "name": "   "},
+    )
+    assert blank.status_code == 201
+    assert blank.json()["user"]["name"] == "fallback"
 
 
 def test_mostly_unvoiced_recording_is_rejected_without_a_score(client, tmp_path):
@@ -485,7 +625,7 @@ def test_gait_validation_is_required_for_fusion_and_scoped_to_owner(client):
     )
     assert response.status_code == 201
     assert response.json()["status"] == "unavailable"
-    assert "fusion inference is unavailable" in response.json()["unavailable_reason"].lower()
+    assert "artifact is unavailable" in response.json()["unavailable_reason"].lower()
     assert {item["kind"] for item in response.json()["files"]} == {"voice", "gait"}
 
     other_token = create_account(client, "other@example.org")

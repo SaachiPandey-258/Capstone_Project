@@ -10,10 +10,11 @@ The Parkinson’s Assessment Portal is a unified research and monitoring portal 
 
 - Public education pages, account registration/sign-in, protected account pages, and Google OpenID Connect sign-in (when configured).
 - Consent-gated browser-microphone recording or audio upload, CSV import from the bundled `data/parkinsons.data` dataset (including record selection), and manual vocal-feature entry using the exact 16-column order in `scripts/feature_contract.py`, plus validated CSV/TXT gait-file upload with a preview.
+- An optional, **experimental and unscored** iOS phone-motion capture prototype is available only when `NEXT_PUBLIC_PHONE_GAIT_CAPTURE=true`. It requires per-session consent, an iOS motion-permission gesture, and a separate CSV upload action. `POST /api/gait/phone` returns descriptive sensor summaries only; it does not calculate or return a screening probability and does not persist the CSV. See the [validation plan](docs/PHONE_GAIT_VALIDATION_PLAN.md) and [consent template](docs/PHONE_GAIT_CONSENT_TEMPLATE.md).
 - A FastAPI API stores user accounts, expiring sessions, consent metadata, assessment records, and uploaded files in local SQLite/filesystem storage. Assessment history and dashboard counts are account-scoped.
 - The frontend calls the API for authentication, manual feature submission/history, reports, dashboard data, analytics, and specialist search. Loading, session-expiration, request-error, empty, and unavailable states are surfaced explicitly.
 - Completed reports can be viewed and downloaded as PDF files from the Reports section; assessments without validated inference do not generate a report or score.
-- Research artifacts are generated locally and excluded from Git. Voice-only recordings are decoded to mono 16 kHz PCM, extracted with `praat-parselmouth` plus SciPy RPDE/DFA/PPE implementations, strictly validated, and scored only when the exact artifact/scaler contract succeeds. The precomputed endpoint still accepts exactly 16 already-computed acoustic values and returns an exploratory `motor_UPDRS` estimate marked non-diagnostic. Gait uploads must contain at least 200 numeric rows and exactly 19 columns in the dataset order; inference deterministically selects the first 200 rows and uses the eight left/right sensor columns without additional gait normalization. Fusion remains unavailable in this checkout because `models/fusion_model.pt` and `models/fusion_vocal_scaler.joblib` are absent; records explain that exact blocker instead of fabricating a score.
+- Trained artefacts are committed in `models/`. Voice-only recordings are decoded to mono 16 kHz PCM, extracted with `praat-parselmouth` plus SciPy RPDE/DFA/PPE implementations, strictly validated, and scored only when the exact artifact/scaler contract succeeds. Voice + gait uses only late fusion of the voice and gait screening probabilities; the dual-branch UPDRS regressor is retained only as a research artefact because it uses target leakage and is not served. The UPDRS severity estimate is flagged unreliable and hidden from reports. The precomputed endpoint still accepts exactly 16 already-computed acoustic values and returns an exploratory `motor_UPDRS` estimate marked non-diagnostic. Gait uploads must contain at least 200 numeric rows and exactly 19 columns in the dataset order; inference deterministically selects the first 200 rows and uses the eight left/right sensor columns without additional gait normalization.
 - Specialist search uses public OpenStreetMap community data: Nominatim geocodes a manually entered city/postal code, and Overpass returns nearby, specialty-tagged listings within the chosen radius. Optional browser geolocation sends coordinates only after the user requests it. Results include OpenStreetMap links and attribution; unknown locations return an empty result and service failures return an explicit unavailable state. No provider listings are fabricated.
 - No camera-based gait assessment, cloud-only services, clinical diagnosis, or disease staging is implemented.
 
@@ -78,7 +79,7 @@ python -m scripts.train_audio_classifier  # -> models/pd_audio_classifier.pkl
 # Gait screening model + voice/gait combined verdict (late fusion).
 # PhysioNet gait data: 306 recordings, 165 people (93 PD, 72 controls); SVM on
 # stride-timing variability/asymmetry, AUC ~0.80 per person. With gait, the report
-# shows one combined verdict (average of voice and gait probabilities; simulated AUC ~0.84).
+# shows one combined verdict (weighted log-odds fusion of voice and gait, weights learned per model; simulated AUC ~0.85).
 python -m scripts.train_gait_classifier   # -> models/pd_gait_classifier.pkl
 
 # Optional, computationally heavier research experiment. Generates
@@ -86,7 +87,7 @@ python -m scripts.train_gait_classifier   # -> models/pd_gait_classifier.pkl
 python -m scripts.train_fusion
 ```
 
-`models/` is excluded from Git. The voice trainer saves the fitted scaler, exact 16-feature order, and model metadata together in `baseline_rf_model.pkl`, which is the portal's expected artifact format. Set `MODEL_ARTIFACTS_DIR` if artifacts are stored elsewhere; the default is the repository's `models/` directory. Train and serve with compatible Python, scikit-learn, and joblib environments, and only load artifacts generated from trusted local sources because joblib files are executable serialized objects.
+Trained artefacts are committed in `models/`; retrain them with the pinned scikit-learn version to reproduce the models. The voice trainer saves the fitted scaler, exact 16-feature order, and model metadata together in `baseline_rf_model.pkl`, which is the portal's expected artifact format. Set `MODEL_ARTIFACTS_DIR` if artifacts are stored elsewhere; the default is the repository's `models/` directory. Train and serve with compatible Python, scikit-learn, and joblib environments, and only load artifacts generated from trusted local sources because joblib files are executable serialized objects.
 
 The precomputed inference endpoint requires an authenticated JSON request containing both `feature_columns` and `features`; the column names and numeric values must each match the exact order defined in `scripts/feature_contract.py`. It rejects missing, reordered, non-finite, or incompatible values and returns only a research estimate, not a diagnosis. WAV is decoded in-process; WebM/OGG/MP3/M4A require an installed `ffmpeg`. Missing decoders, short/silent/clipped recordings, failed nonlinear validation, missing artifacts, and incompatible artifacts are persisted as explicit validation-required/unavailable records with no fabricated score. Extracted feature rows, extractor version, and signal-quality metadata are retained only after complete feature validation.
 
@@ -102,7 +103,7 @@ cp ../.env.example .env.local
 npm run dev
 ```
 
-Open `http://127.0.0.1:3001`. `NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `frontend/.env.local` is used by the frontend and automatically passed to the API by `start.command`.
+Open `http://127.0.0.1:3001`. `NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `frontend/.env.local` is used by the frontend and automatically passed to the API by `start.command`. Keep `NEXT_PUBLIC_PHONE_GAIT_CAPTURE=false` unless the experimental workflow has required institutional approval; changing the public frontend flag requires restarting/rebuilding the frontend.
 
 ## Google OAuth setup
 

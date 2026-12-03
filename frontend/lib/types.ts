@@ -48,6 +48,8 @@ export type AssessmentResult = Record<string, unknown> & {
   prediction?: number;
   updrs_scale_max?: number;
   severity_band?: "Mild" | "Moderate" | "Severe";
+  severity_reliable?: boolean;
+  severity_note?: string;
   screening_model?: string;
   pd_probability?: number;
   pd_threshold?: number;
@@ -61,6 +63,7 @@ export type AssessmentResult = Record<string, unknown> & {
   voice_screening?: ScreeningPart;
   gait_screening?: ScreeningPart;
   gait_features?: Record<string, number>;
+  fusion_evidence?: { voice: number; gait: number; components_disagree: boolean };
   gait_screening_unavailable_reason?: string;
   screening_unavailable_reason?: string;
   is_diagnostic?: boolean;
@@ -89,6 +92,27 @@ export type ModelAvailability = {
     portal_inference_available: boolean;
     reason: string;
   };
+};
+
+export type PhoneGaitResponse = {
+  experimental: true;
+  scored: false;
+  probability: null;
+  features: {
+    sample_count: number;
+    duration_seconds: number;
+    median_sample_rate_hz: number;
+    acceleration_x_mean_m_s2: number;
+    acceleration_y_mean_m_s2: number;
+    acceleration_z_mean_m_s2: number;
+    acceleration_x_std_m_s2: number;
+    acceleration_y_std_m_s2: number;
+    acceleration_z_std_m_s2: number;
+    magnitude_mean_m_s2: number;
+    magnitude_std_m_s2: number;
+    jerk_rms_m_s3: number;
+  };
+  notice: string;
 };
 
 export type SpecialistSearch = {

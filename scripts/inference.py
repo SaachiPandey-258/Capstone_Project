@@ -13,10 +13,12 @@ import numpy as np
 if __package__:
     from .feature_contract import AudioFeatureValidationRequired, SPECTRAL_FEATURE_COLUMNS, VOICE_FEATURE_COLUMNS
     from .gait_contract import validate_gait_window
+    from .log_odds_fusion import METHOD as LOG_ODDS_METHOD, evidence as log_odds_evidence, sigmoid
     from .training_utils import require_finite_matrix
 else:
     from feature_contract import AudioFeatureValidationRequired, SPECTRAL_FEATURE_COLUMNS, VOICE_FEATURE_COLUMNS
     from gait_contract import validate_gait_window
+    from log_odds_fusion import METHOD as LOG_ODDS_METHOD, evidence as log_odds_evidence, sigmoid
     from training_utils import require_finite_matrix
 
 
@@ -312,22 +314,45 @@ def predict_pd_screening_gait(features: Mapping[str, Any], artifact_path: str) -
 
 
 def fuse_screenings(voice: Mapping[str, Any], gait: Mapping[str, Any]) -> dict[str, Any]:
-    """Late fusion: mean of voice and gait probabilities with calibrated thresholds.
+    """Late fusion of voice and gait probabilities with calibrated thresholds.
 
-    Thresholds and error rates come from the gait bundle's fusion settings for
-    the specific voice model that produced the voice probability.
+    Settings with method "weighted_log_odds" add each model's evidence using
+    weights learned from its own out-of-fold predictions; older settings fall
+    back to the plain mean. Thresholds and error rates come from the gait
+    bundle's fusion settings for the voice model that produced the voice
+    probability.
     """
     settings = gait["fusion"].get(voice["model_version"])
     if not isinstance(settings, Mapping):
         raise ModelNotReadyError("No voice + gait fusion settings exist for this voice model.")
-    probability = (float(voice["probability"]) + float(gait["probability"])) / 2
+    extra: dict[str, Any] = {}
+    if settings.get("method") == LOG_ODDS_METHOD:
+        try:
+            voice_evidence = float(log_odds_evidence(float(voice["probability"]), settings["voice_calibration"]))
+            gait_evidence = float(log_odds_evidence(float(gait["probability"]), settings["gait_calibration"]))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+            raise ModelNotReadyError("Voice + gait fusion calibration is missing or invalid.") from exc
+        if not (np.isfinite(voice_evidence) and np.isfinite(gait_evidence)):
+            raise ModelNotReadyError("Voice + gait fusion calibration is missing or invalid.")
+        probability = float(sigmoid(voice_evidence + gait_evidence))
+        model_version = "late-fusion-logodds-v2"
+        tiers = {voice.get("tier"), gait.get("tier")}
+        extra = {
+            "voice_evidence": voice_evidence,
+            "gait_evidence": gait_evidence,
+            "components_disagree": tiers == {"detected", "not_detected"},
+        }
+    else:
+        probability = (float(voice["probability"]) + float(gait["probability"])) / 2
+        model_version = "late-fusion-mean-v1"
     low, high = float(settings["low_threshold"]), float(settings["high_threshold"])
     return {
-        "model_version": "late-fusion-mean-v1",
+        "model_version": model_version,
         "probability": probability,
         "tier": screening_tier(probability, low, high),
         "low_threshold": low,
         "high_threshold": high,
         "tier_rates": settings.get("tier_rates"),
         "roc_auc": settings.get("roc_auc"),
+        **extra,
     }

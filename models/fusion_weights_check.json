@@ -1,0 +1,83 @@
+{
+  "voice_model": "rf-spectral-pd-screen-v4",
+  "voice_calibration": {
+    "slope": 1.2733199119034013,
+    "intercept": -0.16067162703649202,
+    "prior": 0.5
+  },
+  "gait_calibration": {
+    "slope": 0.8950994184883663,
+    "intercept": 0.16329278655730198,
+    "prior": 0.6993464052287581
+  },
+  "slope_95_interval": {
+    "voice": [
+      0.7455334109783885,
+      2.079910761145457
+    ],
+    "gait": [
+      0.6320674571327047,
+      1.2634154752664304
+    ]
+  },
+  "bootstrap": "300 draws; gait resamples people, voice resamples rows",
+  "learned_minus_plain_average_auc": {
+    "pairings": 30,
+    "pairs_per_class": 3000,
+    "mean": 0.0020502370370370318,
+    "min": 3.177777777774171e-05,
+    "max": 0.0037662222222221153,
+    "learned_wins": 30
+  },
+  "disagreement_examples": [
+    {
+      "voice_probability": 0.8,
+      "gait_probability": 0.2,
+      "plain_average": 0.5,
+      "voice_evidence": 1.6045245867368694,
+      "gait_evidence": -1.9217659279076242,
+      "fused_probability": 0.42134820087305863
+    },
+    {
+      "voice_probability": 0.2,
+      "gait_probability": 0.8,
+      "plain_average": 0.5,
+      "voice_evidence": -1.925867840809853,
+      "gait_evidence": 0.5599766250766064,
+      "fused_probability": 0.20328449352093889
+    },
+    {
+      "voice_probability": 0.9,
+      "gait_probability": 0.5,
+      "plain_average": 0.7,
+      "voice_evidence": 2.6370981782092513,
+      "gait_evidence": -0.6808946514155091,
+      "fused_probability": 0.8761214992820117
+    },
+    {
+      "voice_probability": 0.5,
+      "gait_probability": 0.9,
+      "plain_average": 0.7,
+      "voice_evidence": -0.16067162703649202,
+      "gait_evidence": 1.2858397900464875,
+      "fused_probability": 0.7549460987764237
+    },
+    {
+      "voice_probability": 0.7,
+      "gait_probability": 0.7,
+      "plain_average": 0.7,
+      "voice_evidence": 0.9182096099076822,
+      "gait_evidence": 0.07752117070351372,
+      "fused_probability": 0.7302183716150811
+    },
+    {
+      "voice_probability": 0.3,
+      "gait_probability": 0.3,
+      "plain_average": 0.3,
+      "voice_evidence": -1.2395528639806666,
+      "gait_evidence": -1.439310473534532,
+      "fused_probability": 0.06423216325531882
+    }
+  ],
+  "caveat": "Pairings combine different people and assume voice and gait are independent given diagnosis."
+}

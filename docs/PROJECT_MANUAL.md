@@ -56,7 +56,7 @@ This manual covers how to run the project, how it works, every model and dataset
 | Screening for **typed/dataset values** | `logistic-pd-screen-v3`: Logistic regression on 13 log-scaled Praat measures, trained on 951 recordings from 284 speakers. **ROC AUC 0.758**; cross-dataset 0.831 / 0.732 |
 | Severity | `ridge-log-updrs-v2`: Ridge regression on 13 log-scaled Praat measures, trained on 5,875 recordings from 42 people with Parkinson's. **MAE 6.95** (cohort-mean MAE 7.13, R² −0.005) |
 | Gait screening | `svm-gait-pd-screen-v1`: SVM on 9 stride-timing measures, trained on 306 walking recordings from 165 people (93 PD, 72 controls). **AUC 0.801** per person; cross-study 0.71–0.74 |
-| **Voice + gait combined** | Late fusion (average of voice and gait probabilities) gives **one verdict**. Simulated **AUC 0.845** vs 0.77 voice / 0.77 gait alone; Detected: 65.6% of PD, 14.0% of healthy |
+| **Voice + gait combined** | Late fusion (`late-fusion-logodds-v2`: weighted log-odds, weights learned from each model's own out-of-fold predictions) gives **one verdict**. Simulated **AUC 0.847** (plain average 0.845) vs 0.77 voice / 0.77 gait alone; Detected: 66.9% of PD, 14.6% of healthy |
 | Severity with gait | `dual-branch-fusion-updrs-v1`: CNN + MLP. **R² 0.914 is leakage**; held-out-subject R² is **0.25 on average** (−0.12 to 0.72) |
 | Result tiers (audio) | Not detected < 44% ≤ Inconclusive < 61% ≤ Detected |
 | Audio tier error rates | Detected: 55% of PD, 13% of healthy · Not detected: 53% of healthy, 15% of PD |
@@ -140,6 +140,7 @@ npm run dev        # serves on port 3001
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | frontend | API base URL (default `http://127.0.0.1:8001`) |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | frontend | Google Identity Services client ID |
+| `NEXT_PUBLIC_PHONE_GAIT_CAPTURE` | frontend | Experimental iOS phone-motion capture flag (default `false`; requires approval before participant use) |
 | `GOOGLE_CLIENT_ID` | API | Must match the frontend ID; used to verify Google tokens |
 | `FRONTEND_ORIGINS` | API | CORS allow-list (comma-separated) |
 | `APP_DATA_DIR` / `APP_UPLOAD_DIR` | API | SQLite DB (`backend/.data/portal.sqlite3`) and uploads (`backend/uploads/`) |
@@ -252,7 +253,7 @@ start.command / start.bat
 | **Home** (`/`) | Landing page with animated voice-analysis card (live waveform, feature chips, self-drawing trend line), feature sections, scroll-reveal animations |
 | **Register / Sign in** (`/register`, `/signin`) | Email + password accounts; Google sign-in (popup); session tokens valid 30 days |
 | **Dashboard / Overview** (`/dashboard`) | Welcome hero with illustration; stats (assessments, reports, latest date, **latest screening verdict**); quick-action tiles; recent assessment cards |
-| **New assessment** (`/assessment/new`) | 4-step wizard: ① participant details (name required; age, sex, location) + consent; ② type: voice or voice + gait; ③ voice input via **Record** (mic button, live level meter, “too quiet” warning), **Upload audio** (any browser-decodable format), or **Feature values** (16 fields or load `parkinsons.data` rows); ④ walking (gait) recording — upload your own 19-column foot-pressure file (≥ 20 s of walking) or load a **sample walk** (one person with PD, one control, from PhysioNet; reports state when a sample was used) — screened by the gait model and combined with voice into one verdict. A “What is gait, and why does it matter?” panel explains gait in plain language; Voice + gait is labelled the **complete assessment** |
+| **New assessment** (`/assessment/new`) | 4-step wizard: ① participant details (name required; age, sex, location) + consent; ② type: voice or voice + gait; ③ voice input via **Record** (mic button, live level meter, “too quiet” warning), **Upload audio** (any browser-decodable format), or **Feature values** (16 fields or load `parkinsons.data` rows); ④ walking (gait) recording — upload your own 19-column foot-pressure file (≥ 20 s of walking) or load a **sample walk** (one person with PD, one control, from PhysioNet; reports state when a sample was used) — screened by the gait model and combined with voice into one verdict. A separate experimental iOS phone-motion capture panel is hidden unless `NEXT_PUBLIC_PHONE_GAIT_CAPTURE=true`; it requires its own consent and upload action, and only returns descriptive measurements with no score or probability. A “What is gait, and why does it matter?” panel explains gait in plain language; Voice + gait is labelled the **complete assessment** |
 | **Report** (`/reports/[id]`) | Opens automatically after a successful submission with a “report is ready” banner. Formal report: participant info, assessment details, screening verdict with probability bar and tier zones, UPDRS gauge with ± error, acoustic and voice-quality tables, limitations. PDF download; delete |
 | **Rejected recording** | If quality gates fail: clear reason, recording tips, **Record again** (keeps participant details), link to guide |
 | **My assessments** (`/assessments`) | Summary strip, filters (All / With report / Need attention), cards with colour-coded tier, probability, UPDRS, participant; **Delete with inline confirmation** (removes record + audio file) |
@@ -424,19 +425,26 @@ CPPS uses Praat's “Robust” trend fit. It is about 50× faster than “Robust
 | Tier rates | PD: Detected 55.7%, Not detected 14.8% · Healthy: Detected 13.5%, Not detected 54.3% |
 | Group medians (control vs PD) | Swing time CV 3.64% vs 5.37%; swing asymmetry 1.53% vs 3.10%; swing 39.9% vs 38.4% of stride; stance time CV 3.22% vs 3.95% |
 
-### 9.4 Combined voice + gait screening — `late-fusion-mean-v1`
+### 9.4 Combined voice + gait screening — `late-fusion-logodds-v2`
 
-When both inputs are given, the report shows **one verdict**: the **average of the voice-model and gait-model probabilities**, with its own thresholds. Both component results are shown underneath.
+When both inputs are given, the report shows **one verdict** from **weighted log-odds (evidence) fusion** of the voice-model and gait-model probabilities, with its own thresholds. Both component results are shown underneath. Code: `scripts/log_odds_fusion.py`.
 
+- **The rule.** For each model, a calibration `logit P(PD | p) = slope × logit(p) + intercept` is learned from its **own out-of-fold predictions on its own labelled people**. The model's prior (its share of PD in its evaluation data) is removed to get its evidence, and the two evidences are added: `evidence = slope × logit(p) + intercept − logit(prior)`, `p_combined = sigmoid(evidence_voice + evidence_gait)` (a 50:50 starting prior). Probabilities are clipped to 0.01–0.99 so no model gives infinite evidence. Nothing is fitted on artificially paired voice + gait data.
+- **Why not average?** Voice is evaluated on 50% PD, gait on about 70% PD recordings, so the same probability is not the same evidence: a gait probability of 0.7 is just its base rate and says almost nothing. An average also gives both models equal say although they are not equally reliable.
+- **Learned weights (audio voice model, 300-draw bootstrap over people, 95% interval):** voice slope **1.27** (0.75–2.08), gait slope **0.90** (0.63–1.26); gait prior 0.70. For the lab-feature voice model the voice slope is 0.95 (prior 0.75). Details: `models/fusion_weights_check.json` (`python -m scripts.evaluate_fusion_weights`).
+- **No fixed priority between voice and gait.** The more reliable and more confident evidence wins; opposite verdicts usually cancel into Inconclusive. Example (audio model): voice 0.8 / gait 0.2 → 0.42; voice 0.2 / gait 0.8 → 0.20 (gait 0.8 is only slightly above its 0.7 base rate); voice 0.3 / gait 0.3 → 0.06. The API returns each model's evidence and a `components_disagree` flag (one Detected, the other Not detected).
 - **Why late fusion?** No dataset contains voice and gait from the same people, so a single joint model cannot be trained honestly. Each model is trained on correctly labelled single-modality data, and only the probabilities are combined.
-- **How it was evaluated:** out-of-fold voice probabilities and gait probabilities were **paired at random within the same group** (PD with PD, healthy with healthy; 3,000 pairs per class). This assumes voice and gait errors are independent given diagnosis. It is a **simulation**, not a measurement on people who gave both.
+- **How it was evaluated:** out-of-fold voice probabilities and gait probabilities were **paired at random within the same group** (PD with PD, healthy with healthy; 3,000 pairs per class). This assumes voice and gait errors are independent given diagnosis. It is a **simulation**, not a measurement on people who gave both. Adding evidence is the best rule exactly when that independence holds, so the small gain over averaging may not carry over to real people who give both.
+- **Learned rule vs plain average:** over 30 different random pairings, the learned rule had higher combined AUC in **30 of 30**, by **+0.0021 on average** (range +0.0000 to +0.0038). The gain is small; the main benefit is that base rates and reliability are handled correctly.
 
-| Voice model in the pair | Voice alone AUC | Gait alone AUC | **Combined AUC** | Thresholds (low / high) | PD → Detected | Healthy → Detected | PD → Not detected | Inconclusive (PD / healthy) |
-|---|---|---|---|---|---|---|---|---|
-| Audio (`rf-spectral-pd-screen-v4`) | 0.769 | 0.769 | **0.845** | 0.53 / 0.65 | 65.6% | 14.0% | 14.7% | 19.6% / 22.6% |
-| Lab features (`logistic-pd-screen-v3`) | 0.751 | 0.769 | **0.836** | 0.52 / 0.64 | 63.2% | 14.5% | 14.4% | 22.4% / 21.1% |
+| Voice model in the pair | Rule | Combined AUC | Thresholds (low / high) | PD → Detected | Healthy → Detected | PD → Not detected | Inconclusive (PD / healthy) |
+|---|---|---|---|---|---|---|---|
+| Audio (`rf-spectral-pd-screen-v4`); voice alone 0.769, gait alone 0.769 | Plain average (`late-fusion-mean-v1`) | 0.845 | 0.53 / 0.65 | 65.6% | 14.0% | 14.7% | 19.6% / 22.6% |
+| | **Weighted log-odds (`late-fusion-logodds-v2`)** | **0.847** | 0.36 / 0.63 | 66.9% | 14.6% | 14.7% | 18.4% / 20.9% |
+| Lab features (`logistic-pd-screen-v3`); voice alone 0.751, gait alone 0.769 | Plain average | 0.836 | 0.52 / 0.64 | 63.2% | 14.5% | 14.4% | 22.4% / 21.1% |
+| | **Weighted log-odds** | **0.837** | 0.37 / 0.64 | 63.9% | 14.2% | 15.0% | 21.1% / 20.9% |
 
-Compared with voice alone, combining with gait detects **about 10 percentage points more** people with PD at the same false-alarm rate, and cuts inconclusive results from about 30% to about 20%.
+Compared with voice alone, combining with gait detects **about 10 percentage points more** people with PD at the same false-alarm rate (healthy → Detected kept at or below 15%), and cuts inconclusive results from about 30% to about 20%. Older gait artifacts without learned weights fall back to the plain average (`late-fusion-mean-v1`).
 
 If the gait file is too short (< 10 strides per foot), the report falls back to the voice-only verdict and explains why.
 
@@ -666,6 +674,7 @@ End-to-end check with repo files (lab model + fusion): PD row + `GaPt03_01` → 
 | POST `/api/auth/register` · `/login` · `/google` · `/logout`; GET `/api/auth/me` | Accounts and sessions |
 | POST `/api/assessments` | Audio (+ optional gait) assessment: multipart with consent, modality, duration, voice, gait, participant fields (`patient_*` in the API) |
 | POST `/api/assessments/manual` | 16 feature values (+ optional gait) |
+| POST `/api/gait/phone` | Authenticated, consent-gated experimental phone-motion CSV; descriptive measurements only, no score/probability, no application record or retained upload |
 | GET `/api/assessments`, `/api/assessments/{id}` | History (owner-scoped) |
 | **DELETE** `/api/assessments/{id}` | Delete record + uploaded files (owner only; 404 otherwise) |
 | GET `/api/reports`, `/api/reports/{id}` | Completed assessments |
@@ -685,7 +694,7 @@ End-to-end check with repo files (lab model + fusion): PD row + `GaPt03_01` → 
 - Sessions: random bearer token; only its **SHA-256 hash** is stored; expires after **30 days**.
 - Google: ID token verified server-side against `GOOGLE_CLIENT_ID`; accounts cannot be taken over via a different Google subject.
 - Every assessment query is scoped by user_id; uploads are stored per user; deletion removes files.
-- Uploads ≤ 25 MB; audio magic-byte checks (WAV/WebM/OGG/MP3/M4A); gait strict 19-column numeric validation.
+- Standard assessment uploads ≤ 25 MB; the experimental phone-motion CSV is limited to 5 MiB and processed without retaining it as an application record. Audio magic-byte checks (WAV/WebM/OGG/MP3/M4A); gait strict 19-column numeric validation.
 - Consent is required and versioned (`consent_version` v1, timestamp stored).
 - CORS restricted to `FRONTEND_ORIGINS`.
 
@@ -754,7 +763,110 @@ Features from lab microphones (Little/Sakar) and from phone audio behave differe
 All splits are by speaker/subject (StratifiedGroupKFold / GroupKFold). The Iyer data has one recording per person. Scalers sit inside pipelines fitted on training folds. I also showed that the inherited fusion result (R² 0.91) was leakage: it falls to 0.25 when subjects are held out.
 
 **Q: What does voice + gait give that voice alone does not?**
-One combined verdict. A gait model (SVM on stride-timing variability and asymmetry, AUC 0.80 on 165 people) and the voice model each produce a probability, and the report averages them. In simulation the combination reaches AUC 0.84 vs 0.77 for either alone, detecting about 66% of PD instead of 55% at the same ~14% false-alarm rate.
+One combined verdict. A gait model (SVM on stride-timing variability and asymmetry, AUC 0.80 on 165 people) and the voice model each produce a probability, and the report adds each model's evidence, weighted by how reliable that model was on people it had not seen. In simulation the combination reaches AUC 0.85 vs 0.77 for either alone, detecting about 67% of PD instead of 55% at a false-alarm rate of about 15%.
+
+---
+
+## 19. Reproducible evaluation appendix
+
+### 19.1 Measurable objectives
+
+| Objective | Evidence |
+|---|---|
+| Screen a 5-second phone voice recording in under 10 seconds | The API extracts and validates a recording before model inference; no independent stopwatch result is committed yet. |
+| AUC at least 0.75 on held-out people | Iyer phone voice AUC is **0.782** in `models/pd_audio_classifier_metrics.json`. |
+| Healthy “Detected” rate no more than 15% | Iyer result is **13.1%** healthy Detected in `models/pd_audio_classifier_metrics.json`; objective met by this cross-validation result, not clinical validation. |
+| Score–age correlation in healthy people below 0.1 | Absolute correlation is **0.029** in the same artifact. |
+| Demonstrate lab-to-phone published-model failure | The project reports and benchmark files preserve the cross-dataset and transfer caveat; no number may be reported beyond the committed metrics. |
+| Prototype phone gait and validate it with at least 10 volunteers | A feature-only prototype exists; it is not yet validated by volunteers, so this objective is not met. |
+| Consent, privacy and no-diagnosis safeguards | Consent and privacy documentation, account scoping, no-diagnosis notices and private-data exclusions are implemented. |
+
+### 19.2 Dataset and licence summary
+
+| Dataset | People/recordings | Licence/citation |
+|---|---|---|
+| Iyer 2023 | 81 people; 78 used; 39 PD / 39 healthy; phone sustained-/a/ WAV | CC BY 4.0; Iyer et al. 2023, figshare 10.6084/m9.figshare.23849127 |
+| Sakar 2019 | 252 people (188 PD / 64 healthy); 756 recordings | CC BY 4.0; UCI Parkinson's Disease Classification |
+| Little 2009 | 32 people (24 PD / 8 healthy); 195 recordings | UCI Parkinsons; Little et al. 2007/2009 |
+| Tsanas 2010 | 42 PD people; 5,875 recordings; UPDRS visits at baseline and 3/6 months with interpolation | UCI Parkinsons Telemonitoring; Tsanas et al. 2010 |
+| PhysioNet gait | 165 people (93 PD / 72 control); 306 recordings | PhysioNet; Goldberger et al. 2000; Hausdorff/Ga/Ju/Si studies |
+
+### 19.3 Leakage audit
+
+Two independent leaks are documented:
+
+1. A random split over 5,875 recordings from 42 people allows repeated recordings from the same person to appear in training and testing.
+2. Voice and gait people are paired by age and motor UPDRS, making the target itself part of the alignment.
+
+| Evaluation | R² | MAE | RMSE |
+|---|---:|---:|---:|
+| Fusion random split (leaky) | 0.9143 | 1.8194 | 2.4037 |
+| Fusion voice/target-paired person-held-out | 0.2478 | 4.4465 | 5.7755 |
+| Voice-only UPDRS ridge | -0.0054 | 6.9511 | 8.1504 |
+
+The voice-only and severity changes remove dual-branch fusion from the portal and hide severity. The remaining UPDRS monitoring experiment also shows the personal earlier mean explaining **R² 0.782**; voice-only adds little and the combined value is **R² 0.781**.
+
+### 19.4 Screening and benchmark results
+
+The committed `models/screening_metrics_report.json` contains the completed artefact summaries:
+
+- Phone-audio AUC: **0.782** overall and **0.765** for age 55+.
+- Healthy Detected: **13.1%**; PD Detected: **55.1%**.
+- Healthy Not detected: **53.5%**; PD Not detected: **15.0%**.
+- Gait person-level AUC: **0.801**.
+- Lab voice AUC: **0.758**.
+
+Prevalence caveat: screening precision varies sharply with disease prevalence and threshold choice. The 13.1% healthy false-positive rate and current PD/healthy rates must not be read as a clinical positive-predictive value outside the source population.
+
+The benchmark CSV is `models/benchmark_vs_literature.csv`. Cross-study values are context only and are not a head-to-head comparison.
+
+### 19.5 SDG mapping
+
+- **SDG 3.4:** Research screening and next-step education support earlier care planning and mental-health-aware monitoring.
+- **SDG 3.8:** A low-cost, consent-gated voice interface can contribute to more accessible health information.
+- **SDG 10.2:** The portal and local language-neutral voice workflow aim to reduce barriers to participation.
+- **SDG 9.c:** The project demonstrates an accessible phone and web research prototype for underserved settings.
+
+### 19.6 Standards and compliance
+
+The project should follow ICMR National Ethical Guidelines for Biomedical and Health Research 2017 and ICMR AI in healthcare guidance 2023 where applicable, the DPDP Act 2023, and Indian Medical Device Rules 2017/CDSCO software-as-a-medical-device guidance. IEC 62304 and ISO 14971 processes, with ISO 13485 quality-system principles, are appropriate for a future regulated development lifecycle. This app is a research tool, not a medical device or diagnosis system.
+
+### 19.7 Phone-gait cost estimate
+
+| Item | Estimate |
+|---|---:|
+| Phones owned by volunteers/team | ₹0 |
+| Straps | ₹200–500 |
+| Printing | ₹300 |
+| Travel | ₹1–2k |
+| Optional refreshments | ₹2–3k |
+| Hosting/software | Free for the prototype |
+
+These are estimates, not quotes.
+
+### 19.8 Eight-week plan
+
+| Week | Milestone |
+|---|---|
+| 1 | Ethics, consent and privacy review |
+| 2 | Recruit and instrument a small pilot |
+| 3 | Deploy phone voice/gait prototype |
+| 4 | Collect 10-volunteer validation data |
+| 5 | Compare gait features against slow-motion video |
+| 6 | Repeatable evaluation and documentation |
+| 7 | Adversarial testing and privacy review |
+| 8 | Final report and handover |
+
+### 19.9 Risk register
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Few PD participants | High | High | Use consented longitudinal and external validation plans |
+| Noisy phone sensors | High | Medium | Quality gates, repeat captures and sampling-rate reporting |
+| Ethics delay | Medium | High | Early institutional review and pausing data collection |
+| Demo failure | Medium | Medium | Offline sample and clear unavailable states |
+| Misleading claims | Medium | High | No diagnosis language, severity hidden and limitations prominent |
+| Uneven contribution | Medium | Medium | Module ownership and pull-request records in `CONTRIBUTIONS.md` |
 
 **Q: Why not train one model on voice and gait together?**
 No public dataset has both from the same people. The old fusion network paired different people by UPDRS score (leakage). Late fusion keeps each model honest on correctly labelled data. The trade-off is that the combined accuracy is a simulation assuming independent errors.

@@ -20,6 +20,7 @@ const MODEL_LABELS: Record<string, string> = {
   "rf-spectral-pd-screen-v4": "Random forest on spectral voice measures (phone recordings)",
   "svm-gait-pd-screen-v1": "SVM on stride-timing gait measures (165 people)",
   "late-fusion-mean-v1": "Combined voice + gait (average of both model probabilities)",
+  "late-fusion-logodds-v2": "Combined voice + gait (weighted evidence from both models)",
 };
 
 export function reportNumber(report: Assessment) {
@@ -66,14 +67,16 @@ const SHORT_MODEL_NAMES: Record<string, string> = {
 export function reportNotes(report: Assessment, findings: Findings): string[] {
   const result = report.result;
   const models = result?.screening_basis === "voice_gait" && result.voice_screening && result.gait_screening
-    ? `${SHORT_MODEL_NAMES[result.voice_screening.model] ?? result.voice_screening.model} + ${SHORT_MODEL_NAMES[result.gait_screening.model] ?? result.gait_screening.model}, averaged`
+    ? `${SHORT_MODEL_NAMES[result.voice_screening.model] ?? result.voice_screening.model} + ${SHORT_MODEL_NAMES[result.gait_screening.model] ?? result.gait_screening.model}${result.screening_model === "late-fusion-logodds-v2" ? ", evidence combined with learned weights" : ", averaged"}`
     : SHORT_MODEL_NAMES[result?.screening_model ?? ""] ?? result?.screening_model ?? "unavailable";
   const notes = [
     "Research screening only — not a diagnosis and not clinically validated.",
     "About 1 in 7 healthy people receive “Detected”, and about 1 in 7 people with Parkinson’s receive “Not detected”.",
   ];
-  if (findings.tier === "detected") {
+  if (findings.severityApplies) {
     notes.push(`Severity is an indicative motor UPDRS (Part III) estimate${findings.mae ? ` (± ${findings.mae.toFixed(0)} points)` : ""}: mild ≤ 32, moderate 33–58, severe ≥ 59.`);
+  } else if (findings.tier === "detected" && typeof result?.severity_note === "string") {
+    notes.push(result.severity_note);
   }
   notes.push(`Screening model: ${models}.`);
   return notes;
@@ -88,6 +91,7 @@ export type Findings = {
   max: number;
   mae: number | null;
   band: string;
+  severityApplies: boolean;
   tier: ScreeningTier | null;
   probability: number | null;
   low: number;
@@ -128,9 +132,14 @@ export function reportFindings(report: Assessment): Findings | null {
   const high = typeof result.pd_high_threshold === "number" ? result.pd_high_threshold : legacyThreshold;
   const tier: ScreeningTier | null = result.screening_tier
     ?? (typeof result.pd_detected === "boolean" ? (result.pd_detected ? "detected" : "not_detected") : null);
+  const severityApplies = tier === "detected" && result.severity_reliable !== false;
   const errorRates = result.screening_error_rates ?? null;
   const p = probability === null ? "" : ` (model probability ${pct(probability)})`;
-  const severity = `The estimated motor UPDRS (Part III) score is ${score.toFixed(1)}${mae ? ` ± ${mae.toFixed(0)}` : ""}, in the ${band.toLowerCase()} band; this estimate is indicative only.`;
+  const severity = result.severity_reliable === false
+    ? (typeof result.severity_note === "string"
+        ? result.severity_note
+        : "Severity is not reported: on people outside the training data the UPDRS model is no more accurate than predicting the average score.")
+    : `The estimated motor UPDRS (Part III) score is ${score.toFixed(1)}${mae ? ` ± ${mae.toFixed(0)}` : ""}, in the ${band.toLowerCase()} band; this estimate is indicative only.`;
   let verdict = "Unavailable";
   let headline = "Screening unavailable";
   let interpretation = severity;
@@ -175,12 +184,12 @@ export function reportFindings(report: Assessment): Findings | null {
       .replace("The screening model found acoustic markers", "The combined screening found voice and gait markers")
       .replace("The screening model did not find acoustic markers", "The combined screening did not find voice or gait markers")
       .replace("A voice screen cannot rule out", "A screen cannot rule out");
-    interpretation = `This result combines the voice model (${pct(voicePart.probability)}) and the gait model (${pct(gaitPart.probability)}) by averaging their probabilities. ${combinedText}`;
+    interpretation = `This result combines the voice model (${pct(voicePart.probability)}) and the gait model (${pct(gaitPart.probability)}) ${result.screening_model === "late-fusion-logodds-v2" ? "by adding the evidence from each model, weighted by how reliable each was on people it had not seen" : "by averaging their probabilities"}. ${combinedText}`;
   }
   const gaitNote = typeof result.gait_screening_unavailable_reason === "string"
     ? `Gait could not be screened (${result.gait_screening_unavailable_reason}); the result is based on voice only.`
     : null;
-  return { score, max, mae, band, tier, probability, low, high, errorRates, verdict, headline, interpretation, reliability, combined, parts, gaitNote };
+  return { score, max, mae, band, severityApplies, tier, probability, low, high, errorRates, verdict, headline, interpretation, reliability, combined, parts, gaitNote };
 }
 
 export function featureRows(report: Assessment): [string, string][] {
@@ -193,7 +202,7 @@ export function featureRows(report: Assessment): [string, string][] {
 
 export const SEVERITY_NOTE = "Severity bands follow published MDS-UPDRS Part III cut-offs (mild ≤ 32, moderate 33–58, severe ≥ 59; Martínez-Martín et al., 2015). They describe motor severity and are not Hoehn & Yahr stages.";
 
-export const LIMITATIONS = "The screening classifier was trained on 951 sustained-vowel recordings from 284 speakers in two research datasets and evaluated on speakers it had not seen; the severity model was trained on 42 people with early-stage Parkinson’s and is no more accurate than the cohort average for new people. With gait data, a separate gait model (165 people) is combined with the voice model by averaging their probabilities; that combination was evaluated by simulation, not on people who gave both. No model is clinically validated, and phone or laptop microphones differ from research recording setups. These are research outputs only — not a diagnosis, clinical score, or substitute for assessment by a qualified clinician.";
+export const LIMITATIONS = "The screening classifier was trained on 951 sustained-vowel recordings from 284 speakers in two research datasets and evaluated on speakers it had not seen; the severity model was trained on 42 people with early-stage Parkinson’s and is no more accurate than the cohort average for new people. With gait data, a separate gait model (165 people) is combined with the voice model by adding the evidence from each model, weighted by how reliable each was on people it had not seen; that combination was evaluated by simulation, not on people who gave both. No model is clinically validated, and phone or laptop microphones differ from research recording setups. These are research outputs only — not a diagnosis, clinical score, or substitute for assessment by a qualified clinician.";
 
 export function gaitRows(report: Assessment): [string, string][] {
   const features = report.result?.gait_features;

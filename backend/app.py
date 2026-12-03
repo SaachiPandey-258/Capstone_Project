@@ -20,13 +20,13 @@ from .audio_features import AudioExtractionError, extract_audio_features
 from scripts.feature_contract import VOICE_FEATURE_COLUMNS
 from scripts.gait_contract import parse_gait_full, parse_gait_recording
 from scripts.gait_features import GaitFeatureError, gait_features
+from scripts.phone_gait_features import phone_gait_features
 from scripts.inference import (
     ModelNotReadyError,
     _load_fusion_model,
     load_pd_classifier,
     PD_CLASSIFIER_VERSION,
     load_voice_model,
-    predict_fusion_features,
     predict_pd_screening,
     predict_pd_screening_audio,
     predict_pd_screening_gait,
@@ -89,6 +89,7 @@ class ClosingConnection(sqlite3.Connection):
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    name: Optional[str] = Field(default=None, max_length=80)
 
 
 class GoogleCredential(BaseModel):
@@ -278,7 +279,8 @@ def predict_precomputed_voice_features(
 def register(credentials: Credentials) -> Dict[str, object]:
     salt = secrets.token_hex(16)
     user_id = str(uuid.uuid4())
-    name = credentials.email.split("@", 1)[0]
+    trimmed_name = (credentials.name or "").strip()
+    name = trimmed_name if trimmed_name else credentials.email.split("@", 1)[0]
     try:
         with connect() as db:
             db.execute(
@@ -446,6 +448,11 @@ def build_result(
         "prediction": prediction,
         "updrs_scale_max": UPDRS_MOTOR_MAX,
         "severity_band": updrs_severity_band(prediction),
+        "severity_reliable": False,
+        "severity_note": (
+            "Severity is not reported: on people outside the training data the UPDRS model "
+            "is no more accurate than predicting the average score."
+        ),
         **extra,
         "is_diagnostic": False,
         "notice": "Research output only; not a diagnosis, clinical score, or substitute for professional care.",
@@ -475,6 +482,12 @@ def build_result(
                     "gait_screening": _screening_summary(gait),
                     "gait_features": features,
                 })
+                if "voice_evidence" in combined:
+                    result["fusion_evidence"] = {
+                        "voice": combined["voice_evidence"],
+                        "gait": combined["gait_evidence"],
+                        "components_disagree": combined["components_disagree"],
+                    }
                 screening = combined
             except (GaitFeatureError, ModelNotReadyError, ValueError, RuntimeError) as exc:
                 result["screening_basis"] = "voice"
@@ -510,7 +523,8 @@ async def read_upload(file: UploadFile, max_bytes: int = MAX_UPLOAD_BYTES) -> by
     if not contents:
         raise HTTPException(status_code=422, detail="Selected file is empty.")
     if len(contents) > max_bytes:
-        raise HTTPException(status_code=413, detail="Each upload must be 25 MB or smaller.")
+        limit_mb = max(1, max_bytes // (1024 * 1024))
+        raise HTTPException(status_code=413, detail=f"Each upload must be {limit_mb} MB or smaller.")
     return contents
 
 
@@ -522,6 +536,36 @@ def validate_gait(contents: bytes, filename: str) -> tuple[object, int]:
             status_code=422,
             detail=f"Gait validation failed: {exc}",
         ) from exc
+
+
+@app.post("/api/gait/phone")
+async def upload_phone_gait(
+    consent: bool = Form(...),
+    file: UploadFile = File(...),
+    user: Dict[str, str] = Depends(current_user),
+) -> Dict[str, object]:
+    """Summarize an experimental phone-motion CSV without scoring or storing it."""
+    del user
+    if not consent:
+        raise HTTPException(status_code=422, detail="Experimental data consent is required.")
+    if Path(file.filename or "").suffix.lower() != ".csv":
+        raise HTTPException(status_code=422, detail="Phone motion data must be uploaded as a CSV.")
+    contents = await read_upload(file, max_bytes=5 * 1024 * 1024)
+    try:
+        features = phone_gait_features(contents)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Phone gait CSV validation failed: {exc}") from exc
+    return {
+        "experimental": True,
+        "scored": False,
+        "probability": None,
+        "features": features,
+        "notice": (
+            "Experimental descriptive phone-motion measurements only. No screening "
+            "probability, diagnosis, or clinical score was produced. The uploaded CSV "
+            "was not retained as an application upload or assessment record."
+        ),
+    }
 
 
 def validate_audio(contents: bytes, filename: str) -> None:
@@ -571,6 +615,7 @@ async def create_assessment(
     voice_data = await read_upload(voice)
     validate_audio(voice_data, voice_name)
     gait_data = None
+    gait_name = ""
     gait_window = None
     gait_rows = None
     if gait is not None:
@@ -607,73 +652,36 @@ async def create_assessment(
     prediction = None
     reason = None
     result = None
-    if modality == "voice_gait":
-        try:
-            extraction = extract_audio_features(
-                voice_data, Path(voice_name).suffix, duration_hint=duration_seconds
-            )
-            if any(extraction.features[column] is None for column in VOICE_FEATURE_COLUMNS):
-                raise ValueError(
-                    "RPDE, DFA and PPE could not be computed from this recording, and the "
-                    "voice + gait fusion model requires all 16 features; try voice-only"
-                )
-            prediction = float(predict_fusion_features(
-                [[extraction.features[column] for column in VOICE_FEATURE_COLUMNS]],
-                gait_window,
-                str(MODEL_ARTIFACTS_DIR),
-            )[0])
-            extracted = {**extraction.features, **(extraction.spectral or {})}
-            extraction_version = extraction.version
-            quality = extraction.quality
-            result = build_result(
-                [extraction.features[column] for column in VOICE_FEATURE_COLUMNS],
-                prediction,
-                "dual-branch-fusion-updrs-v1",
-                "Exploratory research estimate from validated voice and gait windows; not a diagnosis or clinical assessment.",
-                spectral=extraction.spectral,
-                from_audio=True,
-                gait_data=gait_data,
-                gait_name=gait_name,
-                gait_window="first 200 rows of the validated 19-column recording",
-            )
-        except AudioExtractionError as exc:
-            reason = f"Feature validation required: {exc} No prediction or score was produced."
-            quality = {"quality_status": "validation_required", "reason": str(exc)}
-        except ModelNotReadyError as exc:
-            reason = f"Analysis unavailable: {exc} No prediction or score was produced."
-            quality = {"quality_status": "artifact_unavailable", "reason": str(exc)}
-        except (TypeError, ValueError, RuntimeError) as exc:
-            reason = f"Analysis unavailable: gait or model validation failed ({exc}). No prediction or score was produced."
-            quality = {"quality_status": "validation_required", "reason": str(exc)}
-    else:
-        try:
-            extraction = extract_audio_features(
-                voice_data, Path(voice_name).suffix, duration_hint=duration_seconds
-            )
-            prediction = float(predict_voice_features(
-                [list(extraction.features[column] for column in VOICE_FEATURE_COLUMNS)],
-                str(MODEL_ARTIFACTS_DIR / VOICE_MODEL_FILENAME),
-            )[0])
-            extracted = {**extraction.features, **(extraction.spectral or {})}
-            extraction_version = extraction.version
-            quality = extraction.quality
-            result = build_result(
-                [extraction.features[column] for column in VOICE_FEATURE_COLUMNS],
-                prediction,
-                VOICE_MODEL_VERSION,
-                "Exploratory research estimate from extracted acoustic features; not a diagnosis or clinical assessment.",
-                spectral=extraction.spectral,
-                from_audio=True,
-            )
-        except AudioExtractionError as exc:
-            reason = f"Feature validation required: {exc} No prediction or score was produced."
-            quality = {"quality_status": "validation_required", "reason": str(exc)}
-        except ModelNotReadyError as exc:
-            reason = f"Analysis unavailable: {exc} No prediction or score was produced."
-            quality = {"quality_status": "artifact_unavailable", "reason": str(exc)}
-        except (TypeError, ValueError, RuntimeError) as exc:
-            reason = f"Analysis unavailable: feature or model validation failed ({exc}). No prediction or score was produced."
-            quality = {"quality_status": "validation_required", "reason": str(exc)}
+    try:
+        extraction = extract_audio_features(
+            voice_data, Path(voice_name).suffix, duration_hint=duration_seconds
+        )
+        prediction = float(predict_voice_features(
+            [list(extraction.features[column] for column in VOICE_FEATURE_COLUMNS)],
+            str(MODEL_ARTIFACTS_DIR / VOICE_MODEL_FILENAME),
+        )[0])
+        extracted = {**extraction.features, **(extraction.spectral or {})}
+        extraction_version = extraction.version
+        quality = extraction.quality
+        result = build_result(
+            [extraction.features[column] for column in VOICE_FEATURE_COLUMNS],
+            prediction,
+            VOICE_MODEL_VERSION,
+            "Exploratory research estimate from extracted acoustic features; not a diagnosis or clinical assessment.",
+            spectral=extraction.spectral,
+            from_audio=True,
+            gait_data=gait_data if modality == "voice_gait" else None,
+            gait_name=gait_name,
+        )
+    except AudioExtractionError as exc:
+        reason = f"Feature validation required: {exc} No prediction or score was produced."
+        quality = {"quality_status": "validation_required", "reason": str(exc)}
+    except ModelNotReadyError as exc:
+        reason = f"Analysis unavailable: {exc} No prediction or score was produced."
+        quality = {"quality_status": "artifact_unavailable", "reason": str(exc)}
+    except (TypeError, ValueError, RuntimeError) as exc:
+        reason = f"Analysis unavailable: feature or model validation failed ({exc}). No prediction or score was produced."
+        quality = {"quality_status": "validation_required", "reason": str(exc)}
     completed = result is not None
     created_at = utc_now().isoformat()
     with connect() as db:
@@ -749,6 +757,7 @@ async def create_manual_assessment(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     gait_data = None
+    gait_name = ""
     gait_window = None
     gait_rows = None
     if modality == "voice_gait" and gait is None:
@@ -779,25 +788,15 @@ async def create_manual_assessment(
             "validated_rows": gait_rows,
         })
 
-    fusion_reason = None
-    if modality == "voice_gait":
-        try:
-            prediction = float(predict_fusion_features(
-                [values], gait_window, str(MODEL_ARTIFACTS_DIR)
-            )[0])
-        except ModelNotReadyError as exc:
-            fusion_reason = f"Analysis unavailable: {exc} No prediction or score was produced."
-        except (TypeError, ValueError, RuntimeError) as exc:
-            fusion_reason = f"Analysis unavailable: gait or model validation failed ({exc}). No prediction or score was produced."
     completed = prediction is not None
-    reason = None if completed else (fusion_reason if modality == "voice_gait" else unavailable_reason)
+    reason = None if completed else unavailable_reason
     result = None if not completed else build_result(
         [float(value) for value in values],
         prediction,
-        "dual-branch-fusion-updrs-v1" if modality == "voice_gait" else VOICE_MODEL_VERSION,
+        VOICE_MODEL_VERSION,
         "Exploratory research estimate from the submitted 16-feature vocal contract; not a diagnosis or clinical assessment.",
         gait_data=gait_data if modality == "voice_gait" else None,
-        gait_name=(gait.filename or "").lower() if gait is not None else "",
+        gait_name=gait_name,
     )
     created_at = utc_now().isoformat()
     with connect() as db:
