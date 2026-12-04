@@ -1,4 +1,4 @@
-import type { Assessment, Dashboard, ModelAvailability, SpecialistSearch, SpecialistSearchResult, User } from "@/lib/types";
+import type { Assessment, Dashboard, ModelAvailability, PhoneGaitResponse, SpecialistSearch, SpecialistSearchResult, User } from "@/lib/types";
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001").replace(/\/$/, "");
 const TOKEN_KEY = "parkinson-portal-token";
@@ -52,10 +52,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  async register(email: string, password: string) {
+  async register(email: string, password: string, name?: string) {
+    const trimmedName = name?.trim();
     const result = await request<{ access_token: string; user: User }>("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({
+        email,
+        password,
+        ...(trimmedName ? { name: trimmedName } : {}),
+      }),
     });
     saveToken(result.access_token);
     return result.user;
@@ -88,6 +93,8 @@ export const api = {
   report: (id: string) => request<Assessment>(`/api/reports/${encodeURIComponent(id)}`),
   submitAssessment: (body: FormData) =>
     request<Assessment>("/api/assessments", { method: "POST", body }),
+  uploadPhoneGait: (body: FormData) =>
+    request<PhoneGaitResponse>("/api/gait/phone", { method: "POST", body }),
   predictVoiceFeatures: (featureColumns: string[], features: number[]) =>
     request<Record<string, unknown>>("/api/research/predict-voice-features", {
       method: "POST",

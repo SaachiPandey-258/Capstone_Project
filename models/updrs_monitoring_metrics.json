@@ -1,0 +1,27 @@
+{
+  "model": "ridge-log-updrs-v2",
+  "target": "motor_UPDRS",
+  "protocol": "Train test_time <= 90; test test_time > 90 within each person",
+  "n_train_samples": 2900,
+  "n_test_samples": 2975,
+  "n_subjects": 42,
+  "metrics": {
+    "cohort_mean": {
+      "mae": 6.915790324381339,
+      "r2": -0.008747266504576245
+    },
+    "personal_earlier_mean": {
+      "mae": 2.9684059010468817,
+      "r2": 0.7820223693398943
+    },
+    "voice_random_forest": {
+      "mae": 6.142104712995401,
+      "r2": 0.13965062336726997
+    },
+    "voice_personal_baseline_test_time": {
+      "mae": 2.7868637140948516,
+      "r2": 0.7812214328543406
+    }
+  },
+  "notes": "The personal baseline alone explains most of the R2, with voice adding little (expected personal-baseline R2 ~0.78 versus voice-plus-baseline ~0.80). This is a research-only monitoring experiment, not a clinical predictor."
+}

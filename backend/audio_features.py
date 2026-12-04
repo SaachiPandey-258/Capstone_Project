@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 from scipy import signal
+from scipy.io import wavfile
 
 from scripts.feature_contract import SPECTRAL_FEATURE_COLUMNS, VOICE_FEATURE_COLUMNS
 
@@ -78,13 +79,35 @@ def _decode_wav(data: bytes) -> tuple[np.ndarray, int]:
     return audio, sample_rate
 
 
+def _decode_wav_scipy(data: bytes) -> tuple[np.ndarray, int]:
+    try:
+        sample_rate, raw = wavfile.read(io.BytesIO(data))
+    except Exception as exc:
+        raise AudioExtractionError("WAV audio could not be decoded.") from exc
+    if int(sample_rate) < 1 or raw.size == 0:
+        raise AudioExtractionError("WAV header has unsupported audio parameters.")
+    if np.issubdtype(raw.dtype, np.integer):
+        if raw.dtype == np.uint8:
+            audio = (raw.astype(np.float64) - 128.0) / 128.0
+        else:
+            audio = raw.astype(np.float64) / float(np.iinfo(raw.dtype).max)
+    else:
+        audio = np.asarray(raw, dtype=np.float64)
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    return audio.reshape(-1), int(sample_rate)
+
+
 def decode_audio(data: bytes, suffix: str) -> tuple[np.ndarray, int]:
     """Decode to finite mono samples, using stdlib WAV or an installed ffmpeg."""
     suffix = suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
         raise AudioExtractionError("Unsupported audio codec; use WebM, WAV, OGG, MP3, or M4A.")
     if suffix == ".wav":
-        return _decode_wav(data)
+        try:
+            return _decode_wav(data)
+        except AudioExtractionError:
+            return _decode_wav_scipy(data)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise AudioExtractionError(
@@ -277,7 +300,10 @@ def extract_audio_features(
     data: bytes, suffix: str, duration_hint: float | None = None
 ) -> ExtractionResult:
     samples, sample_rate = decode_audio(data, suffix)
+    pre_resample_peak = float(np.max(np.abs(samples))) if samples.size else 0.0
     samples = _resample_mono(samples, sample_rate)
+    if pre_resample_peak <= 1.0:
+        samples = np.clip(samples, -1.0, 1.0)
     quality = _validate_quality(samples, duration_hint)
     try:
         import parselmouth

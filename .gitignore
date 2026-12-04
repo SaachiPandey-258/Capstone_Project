@@ -27,6 +27,17 @@ backend/.data/
 backend/uploads/
 .venv/
 
+# Private participant/device data — never commit phone sensor exports
+**/private-data/
+**/private_data/
+**/*phone-motion*.csv
+**/*phone-gait*.csv
+**/*accelerometer*.csv
+**/*motion-capture*.csv
+data/mpower/
+data/pilot/
+uploads/
+
 # Frontend dependencies/build output (reinstall with `npm install`)
 frontend/node_modules/
 frontend/.next/

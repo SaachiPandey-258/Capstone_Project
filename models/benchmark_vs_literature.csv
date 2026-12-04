@@ -1,0 +1,5 @@
+model_or_task,project_dataset,project_metric,project_value,reference_metric,reference_value,reference,caveat
+Lab voice screening,Sakar + Little,ROC-AUC,0.7579377637130801,Reported benchmark context,varies by study,Sakar et al. 2019 / Little et al. 2007,"Different datasets, speakers, features and protocols; not a head-to-head comparison"
+Phone audio screening,Iyer et al. 2023,ROC-AUC,0.7820184089414858,Not applicable,,Iyer et al. 2023,This project has no external clinical validation
+Gait screening,PhysioNet Ga/Ju/Si,Person-level ROC-AUC,0.8008064516129032,Recording/person heterogeneity,,Goldberger et al. 2000,Cross-study and per-person estimates are not directly comparable across cohorts
+Motor UPDRS monitoring,Tsanas Parkinson telemonitoring,MAE,6.951064006193036,MAE,8.8,Tsanas et al. 2010,Subject-independent CV differs from reported internal protocols; MAE is ordinal-scale context only

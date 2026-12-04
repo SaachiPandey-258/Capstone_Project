@@ -49,9 +49,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(me);
   };
 
-  const register = async (email: string, password: string, _displayName?: string) => {
-    const me = await api.register(email, password);
-    // displayName handling is backend‑side; we just set returned user
+  const register = async (email: string, password: string, displayName?: string) => {
+    const me = await api.register(email, password, displayName);
     setUser(me);
   };
 

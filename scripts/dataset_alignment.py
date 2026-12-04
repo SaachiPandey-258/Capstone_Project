@@ -1,3 +1,10 @@
+"""WARNING: Pairing on motor_UPDRS is target leakage.
+
+Vocal and gait records originate from separate cohorts without shared identities.
+Matching them on age and motor_UPDRS introduces target leakage and does not
+constitute same-person multimodal evidence. Keep for audit reproducibility only.
+"""
+
 import pandas as pd
 import numpy as np
 import os

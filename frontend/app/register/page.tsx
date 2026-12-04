@@ -9,6 +9,7 @@ import { ErrorMessage } from "@/components/ui";
 export default function RegisterPage() {
   const router = useRouter();
   const { register } = useAuth();
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -28,7 +29,7 @@ export default function RegisterPage() {
     }
     setSubmitting(true);
     try {
-      await register(email, password);
+      await register(email, password, name);
       router.push("/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed.");
@@ -45,6 +46,17 @@ export default function RegisterPage() {
         <p className="muted">Keep your voice and movement records organized in one private space.</p>
         {error && <ErrorMessage>{error}</ErrorMessage>}
         <form onSubmit={handleSubmit} className="form-stack">
+          <label htmlFor="reg-name">Name</label>
+          <input
+            id="reg-name"
+            type="text"
+            autoComplete="name"
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Your full name"
+          />
+
           <label htmlFor="reg-email">Email</label>
           <input
             id="reg-email"

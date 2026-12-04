@@ -1,77 +1,123 @@
+"""Generate a side-by-side comparison bar chart from completed model metrics.
+
+The chart contains no embedded or synthetic metric values.  Every plotted
+number is loaded from a model's metrics JSON artifact at generation time.
 """
-Generates a side-by-side comparison bar chart of Baseline vs Our Model.
-Saves the chart to the project root for the professor review.
-"""
+
+from __future__ import annotations
+
+import json
 import os
+from typing import Any
+
 import matplotlib
-matplotlib.use('Agg')
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
 import numpy as np
 
-# ── Results ──────────────────────────────────────────────
-baseline = {'RMSE': 6.5289, 'MAE': 5.1703, 'R²': 0.3322}
-ours     = {'RMSE': 2.5200, 'MAE': 1.9063, 'R²': 0.9017}
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-metrics  = ['RMSE', 'MAE', 'R²']
-bl_vals  = [baseline[m] for m in metrics]
-our_vals = [ours[m]     for m in metrics]
+MODEL_SOURCES = (
+    ("baseline_rf_metrics.json", "Baseline RF\n(Vocal)"),
+    ("updrs_regressor_metrics.json", "Ridge Log\n(Vocal)"),
+    ("fusion_metrics.json", "Fusion CNN\n(Voice + Gait)"),
+)
 
-# ── Plot ─────────────────────────────────────────────────
-fig, axes = plt.subplots(1, 3, figsize=(14, 6))
-fig.patch.set_facecolor('#0f1117')
 
-colors_bl  = '#e05c5c'
-colors_our = '#4ecdc4'
+def _load_metrics(metrics_dir: str) -> list[tuple[str, dict[str, float]]]:
+    entries: list[tuple[str, dict[str, float]]] = []
+    for filename, label in MODEL_SOURCES:
+        path = os.path.join(metrics_dir, filename)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                payload: dict[str, Any] = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            continue
+        metrics = payload.get("metrics")
+        if not isinstance(metrics, dict):
+            continue
+        if all(
+            isinstance(metrics.get(key), (int, float)) and np.isfinite(metrics[key])
+            for key in ("rmse", "mae", "r2")
+        ):
+            entries.append(
+                (
+                    label,
+                    {
+                        "rmse": float(metrics["rmse"]),
+                        "mae": float(metrics["mae"]),
+                        "r2": float(metrics["r2"]),
+                    },
+                )
+            )
+    return entries
 
-for i, (ax, metric, bv, ov) in enumerate(zip(axes, metrics, bl_vals, our_vals)):
-    ax.set_facecolor('#1a1d27')
-    ax.spines[['top','right','left','bottom']].set_color('#2e3250')
-    ax.tick_params(colors='#aab0cc')
 
-    bars = ax.bar(['Baseline\n(Random Forest)', 'Our Model\n(Multi-Modal)'],
-                  [bv, ov],
-                  color=[colors_bl, colors_our],
-                  width=0.45,
-                  edgecolor='#ffffff22',
-                  linewidth=0.5)
+def generate_comparison(metrics_dir: str, image_path: str) -> None:
+    """Read real model metrics JSON files and save a 3-panel bar chart."""
+    entries = _load_metrics(metrics_dir)
+    if not entries:
+        raise FileNotFoundError(
+            f"No usable metrics JSON files found in {metrics_dir}."
+        )
 
-    # Value labels on bars
-    for bar, val in zip(bars, [bv, ov]):
-        ax.text(bar.get_x() + bar.get_width() / 2,
-                bar.get_height() + (max(bv, ov) * 0.02),
-                f'{val:.4f}',
-                ha='center', va='bottom',
-                fontsize=11, fontweight='bold', color='white')
+    labels = [label for label, _ in entries]
+    metric_specs = (
+        ("rmse", "RMSE (lower is better)"),
+        ("mae", "MAE (lower is better)"),
+        ("r2", "R² (subject-held-out)"),
+    )
+    colors = ["#4c78a8", "#72b7b2", "#e45756"][: len(entries)]
 
-    # Improvement annotation
-    if metric in ('RMSE', 'MAE'):
-        pct = (bv - ov) / bv * 100
-        label = f'↓ {pct:.1f}% better'
-    else:
-        pct = (ov - bv) / abs(bv) * 100
-        label = f'↑ {pct:.1f}% better'
-    ax.set_title(f'{metric}\n{label}',
-                 color='white', fontsize=13, fontweight='bold', pad=12)
+    fig, axes = plt.subplots(1, 3, figsize=(max(11, 4.2 * len(entries)), 5.2))
+    fig.patch.set_facecolor("#ffffff")
 
-    ax.set_ylim(0, max(bv, ov) * 1.25)
-    ax.yaxis.label.set_color('#aab0cc')
-    ax.set_xticklabels(['Baseline\n(Random Forest)', 'Our Model\n(Multi-Modal)'],
-                       fontsize=10, color='white')
-    ax.set_yticks([])
+    for ax, (key, title) in zip(axes, metric_specs):
+        values = [metrics[key] for _, metrics in entries]
+        x = np.arange(len(labels))
+        bars = ax.bar(x, values, color=colors, width=0.52, edgecolor="#1b2b44", linewidth=0.6)
+        ax.axhline(0.0, color="#1b2b44", linewidth=1.0)
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels, fontsize=9)
+        ax.set_title(title, fontsize=11, fontweight="bold", pad=10)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
 
-# Legend
-bl_patch  = mpatches.Patch(color=colors_bl,  label='Baseline – Random Forest (Vocal Only)')
-our_patch = mpatches.Patch(color=colors_our, label='Our Model – Multi-Modal Fusion CNN')
-fig.legend(handles=[bl_patch, our_patch], loc='lower center', ncol=2,
-           frameon=False, fontsize=11, labelcolor='white')
+        min_v = min(0.0, min(values))
+        max_v = max(0.0, max(values))
+        span = max(max_v - min_v, 0.2)
+        ax.set_ylim(min_v - 0.18 * span, max_v + 0.22 * span)
 
-fig.suptitle("Parkinson's UPDRS Prediction – Model Comparison",
-             color='white', fontsize=16, fontweight='bold', y=1.02)
+        for bar, val in zip(bars, values):
+            offset = 0.03 * span if val >= 0 else -0.04 * span
+            va = "bottom" if val >= 0 else "top"
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                val + offset,
+                f"{val:.3f}",
+                ha="center",
+                va=va,
+                fontsize=9.5,
+                fontweight="bold",
+                color="#1b2b44",
+            )
 
-SAVE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'model_comparison.png')
+    fig.suptitle(
+        "Subject-Held-Out UPDRS Model Comparison (From Recorded Metrics)",
+        fontsize=13,
+        fontweight="bold",
+        y=0.98,
+    )
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    os.makedirs(os.path.dirname(os.path.abspath(image_path)), exist_ok=True)
+    plt.savefig(image_path, dpi=150, bbox_inches="tight", facecolor="#ffffff")
+    plt.close(fig)
 
-plt.tight_layout(rect=[0, 0.06, 1, 1])
-plt.savefig(SAVE_PATH, dpi=150, bbox_inches='tight', facecolor='#0f1117')
-plt.close()
-print(f"Saved comparison chart to {SAVE_PATH}")
+
+if __name__ == "__main__":
+    default_metrics = os.path.join(BASE_DIR, "models")
+    default_image = os.path.join(BASE_DIR, "model_comparison.png")
+    generate_comparison(default_metrics, default_image)
+    print(f"Saved comparison chart to {default_image}")

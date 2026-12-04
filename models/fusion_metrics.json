@@ -1,0 +1,41 @@
+{
+  "model": "dual-branch-fusion-updrs-v1",
+  "target": "motor_UPDRS",
+  "protocol": "GroupShuffleSplit by voice subject# (3 seeds, 80/20 holdout)",
+  "metrics": {
+    "rmse": 5.775520293535436,
+    "mae": 4.446533441543579,
+    "r2": 0.24779468774795532,
+    "mean_baseline_mae": 7.2262241045633955
+  },
+  "per_seed": [
+    {
+      "rmse": 5.993080918057161,
+      "mae": 4.181536674499512,
+      "r2": -0.11869096755981445,
+      "mean_baseline_mae": 6.025873184204102,
+      "seed": 0
+    },
+    {
+      "rmse": 6.694242127009547,
+      "mae": 5.225990295410156,
+      "r2": 0.14294004440307617,
+      "mean_baseline_mae": 7.875248432159424,
+      "seed": 1
+    },
+    {
+      "rmse": 4.6392378355396,
+      "mae": 3.9320733547210693,
+      "r2": 0.7191349864006042,
+      "mean_baseline_mae": 7.77755069732666,
+      "seed": 2
+    }
+  ],
+  "random_split_leaky": {
+    "rmse": 2.403657780235636,
+    "mae": 1.819440245628357,
+    "r2": 0.914307177066803,
+    "mean_baseline_mae": 7.051028251647949
+  },
+  "limitations": "Voice and gait records come from different people, paired artificially by age and motor_UPDRS (target leakage); this is not same-person multimodal evidence."
+}

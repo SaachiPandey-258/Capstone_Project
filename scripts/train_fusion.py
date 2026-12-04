@@ -1,3 +1,12 @@
+"""Research dual-branch fusion trainer (NOT served in production).
+
+WARNING: Pairing on motor_UPDRS is target leakage. The aligned dataset pairs
+different individuals from separate voice and gait cohorts by age and
+motor_UPDRS, and the original random split leaks recordings from the same
+speaker across train and test sets. Keep models/fusion_model.pt as a research
+artefact only.
+"""
+
 import pandas as pd
 import numpy as np
 import os

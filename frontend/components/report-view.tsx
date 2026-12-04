@@ -33,7 +33,7 @@ export function ReportView({ report }: { report: Assessment }) {
   const gait = gaitRows(report);
   let sectionNo = 3;
   const detectionClass = findings.tier === "detected" ? "positive" : findings.tier === "not_detected" ? "negative" : findings.tier === "inconclusive" ? "borderline" : "neutral";
-  const severityApplies = findings.tier === "detected";
+  const severityApplies = findings.severityApplies;
   return <article className="formal-report" aria-labelledby="report-heading">
     <header className="formal-report-head">
       <div className="formal-report-brand"><BrandMark size={36} /><div><strong>Parkinson’s Assessment &amp; Monitoring</strong><small>Research voice analysis</small></div></div>

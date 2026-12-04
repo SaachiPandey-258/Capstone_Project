@@ -50,7 +50,7 @@ function AssessmentCard({
         <div className="assessment-metrics">
           <div><span>Screening</span><strong className={`verdict-text verdict-${findings.tier ?? "none"}`}>{findings.verdict}</strong></div>
           <div><span>Probability</span><strong>{findings.probability === null ? "—" : `${Math.round(findings.probability * 100)}%`}</strong></div>
-          <div><span>UPDRS est.</span><strong>{findings.tier === "detected" ? findings.score.toFixed(1) : "n/a"}</strong></div>
+          <div><span>UPDRS est.</span><strong>{findings.severityApplies ? findings.score.toFixed(1) : "n/a"}</strong></div>
         </div>
       ) : (
         <p className="assessment-reason">{item.unavailable_reason || "No analysis is available for this record."}</p>

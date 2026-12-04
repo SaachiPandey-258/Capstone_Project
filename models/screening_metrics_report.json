@@ -1,0 +1,152 @@
+{
+  "report_type": "parkinsons-screening-metrics",
+  "status": "research-only",
+  "models": {
+    "lab_voice": {
+      "model": "logistic-pd-screen-v3",
+      "target": "status (1 = Parkinson's)",
+      "protocol": "StratifiedGroupKFold (5 folds by speaker, 10 repeats); cross-dataset transfer; refit on all speakers",
+      "thresholds": {
+        "not_detected_below": 0.35,
+        "detected_at_or_above": 0.7
+      },
+      "n_samples": 951,
+      "n_speakers": 284,
+      "metrics": {
+        "roc_auc": 0.7579377637130801,
+        "tiers": {
+          "pd_detected": 0.3831223628691983,
+          "pd_inconclusive": 0.4928270042194093,
+          "pd_not_detected": 0.1240506329113924,
+          "healthy_detected": 0.11458333333333333,
+          "healthy_inconclusive": 0.4175,
+          "healthy_not_detected": 0.46791666666666665
+        },
+        "sakar_to_little_roc_auc": 0.8313492063492063,
+        "little_to_sakar_roc_auc": 0.7319739952718676
+      },
+      "artifact_sha256": "01864c5f653429e1b3d9f2ed247d4833a61e4cc19464bdad025d47b786d5650b",
+      "limitations": "Trained on 951 sustained-vowel recordings from 284 speakers (212 with Parkinson's, 72 healthy) from two research datasets; validated only by speaker-independent cross-validation and cross-dataset transfer, not clinically. Phone and laptop microphones differ from the research recording setups. Screening research output, not a diagnosis.",
+      "auc": {
+        "mean": 0.7579377637130801,
+        "min": 0.7579377637130801,
+        "max": 0.7579377637130801,
+        "ci95_bootstrap_people": null,
+        "ci_method": "Completed artifact summary; no per-repeat or person scores were retained"
+      },
+      "evaluation_protocol": "StratifiedGroupKFold (5 folds by speaker, 10 repeats); cross-dataset transfer; refit on all speakers",
+      "inconclusive_rate": 0.4928270042194093
+    },
+    "phone_audio": {
+      "model": "rf-spectral-pd-screen-v4",
+      "target": "status (1 = Parkinson's)",
+      "data": "Iyer et al. 2023 (figshare 10.6084/m9.figshare.23849127, CC BY 4.0), features from backend.audio_features",
+      "protocol": "StratifiedKFold (5 folds, 20 repeats), age-balanced sample weights; refit on all",
+      "thresholds": {
+        "not_detected_below": 0.44,
+        "detected_at_or_above": 0.61
+      },
+      "n_samples": 78,
+      "metrics": {
+        "roc_auc": 0.7820184089414858,
+        "roc_auc_age_55_plus": 0.7654320987654322,
+        "score_age_correlation_healthy": -0.028991370408095594,
+        "tiers": {
+          "pd_detected": 0.5512820512820513,
+          "pd_inconclusive": 0.2987179487179487,
+          "pd_not_detected": 0.15,
+          "healthy_detected": 0.13076923076923078,
+          "healthy_inconclusive": 0.3346153846153846,
+          "healthy_not_detected": 0.5346153846153846
+        }
+      },
+      "artifact_sha256": "ee60780afbb017ae5a46d96d0a9d63565e3d88c3deb7457a62538eacb6cd952c",
+      "limitations": "Trained on 78 phone recordings of a sustained /a/ (39 people with Parkinson's, 39 healthy) from one public dataset, with age balancing because healthy participants were much younger. Cross-validated only; no external or clinical validation. Screening research output, not a diagnosis.",
+      "auc": {
+        "mean": 0.7820184089414858,
+        "min": 0.7820184089414858,
+        "max": 0.7820184089414858,
+        "ci95_bootstrap_people": null,
+        "ci_method": "Completed artifact summary; no per-repeat or person scores were retained"
+      },
+      "evaluation_protocol": "StratifiedKFold (5 folds, 20 repeats), age-balanced sample weights; refit on all",
+      "inconclusive_rate": 0.2987179487179487
+    },
+    "gait": {
+      "model": "svm-gait-pd-screen-v1",
+      "data": "PhysioNet Gait in Parkinson's Disease (Ga, Ju, Si studies)",
+      "protocol": "StratifiedGroupKFold by person (5 folds, 10 repeats); leave-one-study-out; refit on all",
+      "n_recordings": 306,
+      "n_people": 165,
+      "thresholds": {
+        "not_detected_below": 0.51,
+        "detected_at_or_above": 0.8
+      },
+      "metrics": {
+        "roc_auc_recording": 0.7936661926046323,
+        "roc_auc_person": 0.8008064516129032,
+        "leave_one_study_out_roc_auc": {
+          "Ga": 0.732982456140351,
+          "Ju": 0.7392307692307692,
+          "Si": 0.7142857142857143
+        },
+        "tiers": {
+          "pd_detected": 0.5565420560747664,
+          "pd_inconclusive": 0.2953271028037383,
+          "pd_not_detected": 0.14813084112149533,
+          "healthy_detected": 0.13478260869565217,
+          "healthy_inconclusive": 0.3217391304347826,
+          "healthy_not_detected": 0.5434782608695652
+        }
+      },
+      "fusion": {
+        "method": "mean of voice and gait probabilities",
+        "version": "late-fusion-mean-v1",
+        "by_voice_model": {
+          "rf-spectral-pd-screen-v4": {
+            "roc_auc": 0.8448386666666666,
+            "voice_alone_roc_auc": 0.7688312222222222,
+            "gait_alone_roc_auc": 0.7690252222222222,
+            "low_threshold": 0.53,
+            "high_threshold": 0.65,
+            "tier_rates": {
+              "pd_detected": 0.6563333333333333,
+              "pd_inconclusive": 0.19633333333333333,
+              "pd_not_detected": 0.14733333333333334,
+              "healthy_detected": 0.13966666666666666,
+              "healthy_inconclusive": 0.226,
+              "healthy_not_detected": 0.6343333333333333
+            }
+          },
+          "logistic-pd-screen-v3": {
+            "roc_auc": 0.8359147777777778,
+            "voice_alone_roc_auc": 0.7508991111111112,
+            "gait_alone_roc_auc": 0.7690252222222222,
+            "low_threshold": 0.52,
+            "high_threshold": 0.64,
+            "tier_rates": {
+              "pd_detected": 0.6316666666666667,
+              "pd_inconclusive": 0.224,
+              "pd_not_detected": 0.14433333333333334,
+              "healthy_detected": 0.145,
+              "healthy_inconclusive": 0.211,
+              "healthy_not_detected": 0.644
+            }
+          }
+        }
+      },
+      "artifact_sha256": "f7b448cb3a0694709648867ab485fc45af6cd2e4a04e0fdf3c6ed1f5e702ec44",
+      "limitations": "Gait model trained on 306 walking recordings from 165 people (93 with Parkinson's, 72 controls) in three research studies with foot-pressure insoles. Combined voice + gait accuracy is a simulation that pairs different people from the same group and assumes the two signals are independent; it has not been measured on people who gave both. Research output, not a diagnosis.",
+      "auc": {
+        "mean": 0.8008064516129032,
+        "min": 0.8008064516129032,
+        "max": 0.8008064516129032,
+        "ci95_bootstrap_people": null,
+        "ci_method": "Completed artifact summary; no per-repeat or person scores were retained"
+      },
+      "evaluation_protocol": "StratifiedGroupKFold by person (5 folds, 10 repeats); leave-one-study-out; refit on all",
+      "inconclusive_rate": 0.2953271028037383
+    }
+  },
+  "missing_artifacts": []
+}

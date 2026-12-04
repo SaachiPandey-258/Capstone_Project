@@ -113,7 +113,7 @@ function AssessmentPdf({ report, findings }: { report: Assessment; findings: Fin
   const gaitHalf = Math.ceil(gait.length / 2);
   let sectionNo = 3;
   const verdictColor = findings.tier ? { detected: "#b23b32", inconclusive: "#a46f00", not_detected: "#2f7d5b" }[findings.tier] : MUTED;
-  const severityApplies = findings.tier === "detected";
+  const severityApplies = findings.severityApplies;
   return (
     <Document title={`Voice Assessment Report ${reportNumber(report)}`}>
       <Page size="A4" style={styles.page}>

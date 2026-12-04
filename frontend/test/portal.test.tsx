@@ -10,6 +10,7 @@ import { AssessmentWizard } from "@/components/assessment-wizard";
 import { ProgressView } from "@/components/progress-view";
 import { ReportView } from "@/components/report-view";
 import { AssessmentList } from "@/components/assessment-list";
+import { PhoneGaitCapture } from "@/components/phone-gait-capture";
 import SpecialistsPage from "@/app/specialists/page";
 import NextStepsPage from "@/app/next-steps/page";
 import { parseVoiceFeatureDataset, previewGaitText, validateGaitFile, validateVoiceDuration, validateVoiceFile, hasValidFusionInputs } from "@/lib/assessment";
@@ -130,6 +131,18 @@ describe("navigation and authentication state", () => {
 });
 
 describe("assessment validation and submission", () => {
+  it("keeps the experimental phone-gait capture hidden unless its opt-in flag is enabled", () => {
+    vi.stubEnv("NEXT_PUBLIC_PHONE_GAIT_CAPTURE", "");
+    const { rerender } = render(<PhoneGaitCapture />);
+    expect(screen.queryByRole("heading", { name: "Optional phone motion capture" })).not.toBeInTheDocument();
+
+    vi.stubEnv("NEXT_PUBLIC_PHONE_GAIT_CAPTURE", "true");
+    rerender(<PhoneGaitCapture />);
+    expect(screen.getByRole("heading", { name: "Optional phone motion capture" })).toBeInTheDocument();
+    expect(screen.getByText(/does not assess Parkinson’s or produce a screening score/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Request permission & start" })).toBeDisabled();
+  });
+
   it("checks recording duration, gait format, and fusion inputs", () => {
     expect(validateVoiceDuration(2)).toContain("at least");
     expect(validateVoiceDuration(61)).toContain("or less");
@@ -503,5 +516,30 @@ describe("reports and progress analytics", () => {
     render(<ProgressView assessments={[]} />);
     expect(screen.getByRole("heading", { name: "Not enough comparable data yet" })).toBeInTheDocument();
     expect(screen.getByText(/at least two completed assessments/)).toBeInTheDocument();
+  });
+
+  it("hides the severity chip and UPDRS gauge when severity_reliable is false", () => {
+    const unreliableSeverity: Assessment = {
+      ...unavailable,
+      status: "completed",
+      unavailable_reason: "",
+      result: {
+        model: "ridge-log-updrs-v2",
+        prediction: 41.2,
+        updrs_scale_max: 108,
+        severity_band: "Moderate",
+        severity_reliable: false,
+        severity_note: "Severity is not reported: on people outside the training data the UPDRS model is no more accurate than predicting the average score.",
+        screening_model: "rf-spectral-pd-screen-v4",
+        pd_probability: 0.82,
+        screening_tier: "detected",
+        pd_detected: true,
+        is_diagnostic: false,
+      },
+    };
+    render(<ReportView report={unreliableSeverity} />);
+    expect(screen.getByText("Detected", { selector: ".detection-verdict" })).toBeInTheDocument();
+    expect(document.querySelector(".severity-chip")).toBeNull();
+    expect(screen.queryByRole("img", { name: /Estimated motor UPDRS/ })).not.toBeInTheDocument();
   });
 });
